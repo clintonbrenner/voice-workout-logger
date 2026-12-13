@@ -110,6 +110,9 @@ h2 { font-size: 20px; margin: 0 0 10px; }
 .ex-name { flex: 1; font-size: 19px; font-weight: 700; }
 .ex-target { color: var(--muted); font-size: 15px; margin-top: 2px; }
 .ex-count { color: var(--text); font-weight: 600; }
+.ex-swap { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.ex-swap-name { color: var(--muted); font-size: 14px; }
+.ex-swap-name b { color: var(--text); }
 .ex-last { color: var(--muted); font-size: 14px; margin-top: 6px; }
 .add-btn {
   width: 48px; height: 48px;
@@ -284,6 +287,18 @@ h2 { font-size: 20px; margin: 0 0 10px; }
   padding: 0;
 }
 .step-center span { color: var(--muted); font-size: 18px; padding-right: 10px; min-width: 1ch; }
+/* Exercise search (inside the edit sheet) */
+.pick-open { display: flex; align-items: center; justify-content: space-between; text-align: left; }
+.swap-toggle { margin-top: 8px; width: 100%; }
+.picker { max-height: 92dvh; }
+.pick-top { display: flex; gap: 8px; align-items: center; }
+.pick-top .text { flex: 1; }
+.pick-list { overflow-y: auto; max-height: 70dvh; }
+.pick-head { margin: 10px 0 2px; }
+.pick-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 12px 2px; font-size: 16px; }
+.pick-row .small { text-align: right; flex-shrink: 0; }
+.pick-new { color: var(--accent); font-weight: 600; }
+
 .toggle { border: 1px dashed var(--line); background: transparent; border-radius: 12px; padding: 12px; color: var(--muted); }
 .toggle.on { border-style: solid; border-color: var(--ok); color: var(--ok); }
 .note-input, .text, .paste-box {

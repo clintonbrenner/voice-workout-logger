@@ -5,6 +5,7 @@
 import * as db from './db';
 import { localDate, newId, type CustomAlias, type LoggedSet, type PlannedExercise, type Session, type Workout } from './models';
 import { DEFAULT_EXERCISES, type KnownExercise, type ParseContext, type ParsedSet, type Field } from './parser';
+import { LIBRARY_KNOWN, musclesFor } from './library';
 
 export interface Settings {
   recordMode: 'hold' | 'toggle';
@@ -19,6 +20,8 @@ export interface Pending {
   reps: number | null;
   /** 'seconds' for timed sets. */
   unit?: 'seconds';
+  /** Planned exercise this one replaces ("instead of …"). */
+  swappedFor?: string;
   bodyweight: boolean;
   transcript: string;
   uncertain: Field[];
@@ -86,14 +89,26 @@ export function selectedWorkout(): Workout | null {
 /** Exercises shown in the menu: the plan's, plus any extra ones logged today. */
 export function menuExercises(): PlannedExercise[] {
   const plan = selectedWorkout()?.exercises ?? [];
-  const extra = [...new Set(state.sessionSets.map((s) => s.exercise))]
+  // Swapped-in exercises show under the planned exercise they replaced, not as extras.
+  const extra = [...new Set(state.sessionSets.filter((s) => !s.swappedFor || !plan.some((p) => p.name === s.swappedFor)).map((s) => s.exercise))]
     .filter((name) => !plan.some((p) => p.name === name))
     .map((name): PlannedExercise => ({ name, sets: 0, repsMin: 0, repsMax: 0 }));
   return [...plan, ...extra];
 }
 
+/** Today's sets of this exercise done as itself (swapped-in sets don't count toward a planned exercise). */
 export function setsFor(exercise: string): LoggedSet[] {
-  return state.sessionSets.filter((s) => s.exercise === exercise);
+  return state.sessionSets.filter((s) => s.exercise === exercise && !s.swappedFor);
+}
+
+/** Today's sets of alternative exercises done in place of this planned exercise. */
+export function swapsFor(planned: string): LoggedSet[] {
+  return state.sessionSets.filter((s) => s.swappedFor === planned);
+}
+
+/** Exercises you've logged before (including ones you added yourself), most recent first. */
+export function loggedExerciseNames(): string[] {
+  return [...new Set(state.recentSets.map((s) => s.exercise))];
 }
 
 /** Sets of this exercise from the most recent EARLIER session ("last time"). */
@@ -108,6 +123,8 @@ export function knownExercises(): KnownExercise[] {
   const list: KnownExercise[] = DEFAULT_EXERCISES.map((e) => ({ ...e, aliases: [...(e.aliases ?? [])] }));
   const byName = (n: string) => list.find((e) => e.name.toLowerCase() === n.toLowerCase());
   for (const w of state.workouts) for (const e of w.exercises) if (!byName(e.name)) list.push({ name: e.name, aliases: [] });
+  // Exercises you added on the fly (logged at least once) are known for voice too.
+  for (const n of loggedExerciseNames()) if (!byName(n)) list.push({ name: n, aliases: [] });
   for (const a of state.aliases) {
     const k = byName(a.exercise);
     if (k) k.aliases!.push(a.alias);
@@ -142,6 +159,7 @@ export function parseContext(): ParseContext {
       exercise: s.exercise, weightLb: s.weightLb, reps: s.reps, bodyweight: s.bodyweight,
     })),
     timedExercises: timedExercises(),
+    library: LIBRARY_KNOWN,
   };
 }
 
@@ -240,6 +258,7 @@ export function setPending(p: ParsedSet | null): void {
     weightLb: p.weightLb,
     reps: p.reps,
     unit: p.unit === 'seconds' ? 'seconds' : undefined,
+    swappedFor: p.swappedFor ?? undefined,
     bodyweight: p.bodyweight,
     transcript: p.transcript,
     uncertain: p.uncertain,
@@ -264,6 +283,7 @@ export interface SetValues {
   weightLb: number | null;
   reps: number;
   unit?: 'seconds';
+  swappedFor?: string;
   bodyweight: boolean;
   notes?: string;
   transcript?: string;
@@ -280,6 +300,8 @@ export async function addSet(v: SetValues): Promise<LoggedSet> {
     weightLb: v.weightLb,
     reps: v.reps,
     ...(v.unit === 'seconds' ? { unit: 'seconds' as const } : {}),
+    ...(v.swappedFor && v.swappedFor !== v.exercise ? { swappedFor: v.swappedFor } : {}),
+    ...(musclesFor(v.exercise) ? { muscles: musclesFor(v.exercise)! } : {}),
     bodyweight: v.bodyweight,
     notes: v.notes ?? '',
     transcript: v.transcript ?? '',
@@ -288,15 +310,22 @@ export async function addSet(v: SetValues): Promise<LoggedSet> {
   await db.saveSet(set);
   state.sessionSets.push(set);
   state.recentSets.unshift(set);
-  // Stay on this exercise until its target is met, then move to the next one.
-  const target = menuExercises().find((e) => e.name === set.exercise)?.sets ?? 0;
-  state.activeExercise = target && setsFor(set.exercise).length >= target ? nextUnfinished() ?? set.exercise : set.exercise;
+  if (set.swappedFor) {
+    // Doing an alternative: stay on the planned exercise's card (its set count isn't affected).
+    state.activeExercise = set.swappedFor;
+  } else {
+    // Stay on this exercise until its target is met, then move to the next one.
+    const target = menuExercises().find((e) => e.name === set.exercise)?.sets ?? 0;
+    state.activeExercise = target && setsFor(set.exercise).length >= target ? nextUnfinished() ?? set.exercise : set.exercise;
+  }
   changed();
   return set;
 }
 
 export async function updateSet(orig: LoggedSet, v: SetValues): Promise<void> {
-  const updated: LoggedSet = { ...orig, ...v, notes: v.notes ?? orig.notes, transcript: orig.transcript };
+  const muscles = musclesFor(v.exercise);
+  const updated: LoggedSet = { ...orig, ...v, notes: v.notes ?? orig.notes, transcript: orig.transcript, muscles: muscles ?? undefined };
+  if (!updated.swappedFor || updated.swappedFor === updated.exercise) delete updated.swappedFor;
   const apply = (s: LoggedSet) => (s.id === orig.id ? updated : s);
   state.sessionSets = state.sessionSets.map(apply);
   state.recentSets = state.recentSets.map(apply);

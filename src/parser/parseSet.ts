@@ -39,6 +39,8 @@ export interface ParseContext {
   history?: PreviousSet[];
   /** Exercises logged in seconds instead of reps (holds, planks…). */
   timedExercises?: string[];
+  /** Big exercise library, tried only when nothing in your plans/known list matches well. */
+  library?: KnownExercise[];
 }
 
 export interface ParsedSet {
@@ -57,6 +59,8 @@ export interface ParsedSet {
   corrected: boolean;
   /** Other exercises it might have been (for a quick-pick list). */
   alternatives: string[];
+  /** "Instead of pushdowns, dips 10": the planned exercise this one replaces. */
+  swappedFor: string | null;
   /** The words we think named the exercise. */
   heardExercise: string;
   transcript: string;
@@ -77,7 +81,7 @@ const NOT_EXERCISE = new Set([
   'did', 'do', 'i', 'just', 'got', 'um', 'uh', 'oh', 'so', 'ok', 'that', 'was', 'my', 'then', 'last',
   'please', 'log', 'it', 'me', 'per', 'side', 'each', 'hand', 'arm', 'weight', 'plus', 'next', 'yeah',
   'is', 'this', 'one', 'like', 'about', 'around', 'total', 'like', 'hmm', 'okay', 'to', 'in',
-  'sec', 'min', 'added',
+  'sec', 'min', 'added', 'on', 'did', 'done', 'instead',
 ]);
 
 const SEPARATORS = new Set(['for', 'x', 'times', 'by']);
@@ -212,8 +216,11 @@ function readSegment(toks: Tok[]): Segment {
     } else if (typeof next === 'string' && SEPARATORS.has(next) && num(i + 2) !== null && toks[i + 3] !== 'lb') {
       // "185 for 8", "185 x 8", "185 times 8", timed: "5 for 30 seconds"
       const after = toks[i + 3];
-      const amount = toks[i + 2] as number;
-      set('weight', v);
+      let amount = toks[i + 2] as number;
+      let w = v;
+      // "12 x 50": 50 reps isn't realistic, so it's 50 lb for 12 reps.
+      if (after !== 'sec' && after !== 'min' && w <= MAX_LIKELY_REPS && amount > MAX_LIKELY_REPS) [w, amount] = [amount, w];
+      set('weight', w);
       set('reps', after === 'min' ? amount * 60 : amount);
       used[i] = used[i + 1] = used[i + 2] = true;
       if (after === 'reps' || after === 'sec' || after === 'min') used[i + 3] = true;
@@ -271,6 +278,32 @@ function readSegment(toks: Tok[]): Segment {
   return seg;
 }
 
+/**
+ * "Instead of pushdowns, dips 10" / "dips 10 instead of pushdowns":
+ * finds the planned exercise after "instead of", removes those words from the
+ * tokens (in place) and returns its plan name.
+ */
+function takeInsteadOf(toks: Tok[], plan: string[]): string | null {
+  const i = toks.findIndex((t, k) => t === 'instead' && toks[k + 1] === 'of');
+  if (i < 0) return null;
+  const words: string[] = [];
+  for (let j = i + 2; j < toks.length && typeof toks[j] === 'string'; j++) words.push(toks[j] as string);
+  // Grow the phrase word by word while it matches a planned exercise better
+  // ("hammer curls cable curl" → "hammer curls"; the rest is what you actually did).
+  let best: { k: number; name: string; score: number } | null = null;
+  for (let k = 1; k <= words.length; k++) {
+    const m = matchExercise(words.slice(0, k), { plan, known: [] });
+    if (m.name && m.confident && (!best || m.score > best.score + 0.001)) best = { k, name: m.name, score: m.score };
+    else if (best && m.score < best.score - 0.05) break; // getting worse: the next words are something else
+  }
+  if (best) {
+    toks.splice(i, 2 + best.k);
+    return best.name;
+  }
+  toks.splice(i, 2); // couldn't tell which: just drop "instead of"
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
@@ -279,6 +312,7 @@ export function parseSet(transcript: string, ctx: ParseContext = {}): ParsedSet 
   const known = ctx.knownExercises ?? DEFAULT_EXERCISES;
   const history = ctx.history ?? [];
   const toks = convertNumbers(normalize(transcript));
+  const swappedFor = takeInsteadOf(toks, ctx.planExercises ?? []);
   const segments = splitOnCorrections(toks).map(readSegment);
   const corrected = segments.length > 1;
 
@@ -326,13 +360,39 @@ export function parseSet(transcript: string, ctx: ParseContext = {}): ParsedSet 
   let exerciseSource: ParsedSet['exerciseSource'] = 'none';
   let alternatives: string[] = [];
   if (s.exerciseWords.length) {
+    // Doing X "instead of" Y can't be Y itself, so leave Y out of the candidates.
+    const notSwapped = (n: string) => !swappedFor || n.toLowerCase() !== swappedFor.toLowerCase();
     const m = matchExercise(s.exerciseWords, {
-      plan: ctx.planExercises, known, active: ctx.activeExercise,
+      plan: ctx.planExercises?.filter(notSwapped),
+      known: known.filter((k) => notSwapped(k.name)),
+      active: ctx.activeExercise && notSwapped(ctx.activeExercise) ? ctx.activeExercise : null,
     });
     exercise = m.name;
     alternatives = m.alternatives;
     exerciseSource = 'spoken';
-    if (!m.confident) uncertain.add('exercise');
+    let confident = m.confident;
+    // Not in your plans or known list (or only a partial match, e.g. "dip machine" vs "Dip")?
+    // Try the big exercise library. Your plan's exercises score higher, so they still win.
+    if (ctx.library?.length && (!m.name || !m.confident || m.score < 0.9)) {
+      const lib = matchExercise(s.exerciseWords, { known: ctx.library });
+      const clearlyBetter = lib.score >= 0.9 && lib.score - m.score >= 0.15;
+      if (lib.name && lib.confident && lib.score >= 0.8 && (!m.name || !m.confident ? lib.score > m.score : clearlyBetter)) {
+        exercise = lib.name;
+        confident = true;
+        alternatives = lib.alternatives;
+      } else if (!m.name && lib.name) {
+        exercise = lib.name;
+        alternatives = lib.alternatives;
+      }
+    }
+    if (!confident) {
+      uncertain.add('exercise');
+      // Offer exactly what you said as a choice too (tapping it adds it as a new exercise).
+      const said = s.exerciseWords.join(' ').replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      if (said && !alternatives.some((a) => a.toLowerCase() === said.toLowerCase()) && said.toLowerCase() !== exercise?.toLowerCase()) {
+        alternatives = [said, ...alternatives];
+      }
+    }
     // Nothing matched at all: fall back to the selected exercise, but flag it.
     if (!exercise && ctx.activeExercise) {
       exercise = ctx.activeExercise;
@@ -424,6 +484,7 @@ export function parseSet(transcript: string, ctx: ParseContext = {}): ParsedSet 
     uncertain: order.filter((f) => uncertain.has(f)),
     corrected,
     alternatives,
+    swappedFor: swappedFor && exercise && swappedFor.toLowerCase() !== exercise.toLowerCase() ? swappedFor : null,
     heardExercise: s.exerciseWords.join(' '),
     transcript,
   };

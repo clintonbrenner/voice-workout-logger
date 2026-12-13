@@ -35,6 +35,13 @@ export interface LoggedSet {
   reps: number;
   /** 'seconds' for timed sets (e.g. a 30 s hold); reps if absent. */
   unit?: 'seconds';
+  /**
+   * Done in place of this planned exercise (e.g. dips because the cable was taken).
+   * The set is logged under its own exercise and doesn't count toward the planned one.
+   */
+  swappedFor?: string;
+  /** Muscles worked, from the exercise library (for a future muscle-group view). */
+  muscles?: { primary: string[]; secondary: string[] };
   bodyweight: boolean;
   notes: string;
   /** What the phone heard (empty for manual entries). */

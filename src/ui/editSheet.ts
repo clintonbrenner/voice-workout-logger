@@ -12,8 +12,17 @@ export interface SheetValues {
   reps: number | null;
   /** 'seconds' for timed exercises (the reps box then holds seconds). */
   unit?: 'seconds';
+  /** Planned exercise this one is done in place of (an alternative). */
+  swappedFor?: string;
   bodyweight: boolean;
   notes: string;
+}
+
+/** One row in the exercise search. */
+export interface PickerResult {
+  name: string;
+  detail: string;
+  source: 'plan' | 'yours' | 'library';
 }
 
 export interface SheetOptions {
@@ -25,6 +34,10 @@ export interface SheetOptions {
   saveLabel?: string;
   /** Whether an exercise is measured in seconds (switches the reps box to seconds). */
   isTimed?: (exercise: string) => boolean;
+  /** Exercise search (plans, yours, library). */
+  search?: (query: string) => PickerResult[];
+  /** The planned exercise this set belongs to; picking something else offers a swap. */
+  plannedFor?: string;
   onSave: (v: SheetValues & { exercise: string; reps: number }) => void;
   onDelete?: () => void;
   onCancel?: () => void;
@@ -32,18 +45,80 @@ export interface SheetOptions {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
+/** "cable crossover" → "Cable Crossover" for new exercises you type in. */
+function tidyName(s: string): string {
+  return s.trim().replace(/\s+/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
 export function openEditSheet(opts: SheetOptions): void {
   const v: SheetValues = { ...opts.values };
   const highlight = new Set(opts.highlight ?? []);
   const sheet = $('sheet');
+  let picking = false;
+  let query = '';
 
   const close = () => {
     sheet.hidden = true;
     mount(sheet);
   };
 
+  /** Choose an exercise (from search or typed in as new). */
+  const choose = (name: string) => {
+    haptic();
+    v.exercise = name;
+    v.unit = opts.isTimed?.(name) ? 'seconds' : undefined;
+    // Picking something other than the planned exercise = an alternative (swap) by default.
+    v.swappedFor = opts.plannedFor && name.toLowerCase() !== opts.plannedFor.toLowerCase() ? opts.plannedFor : undefined;
+    highlight.delete('exercise');
+    picking = false;
+    query = '';
+    render();
+  };
+
+  /** The exercise search screen (shown inside the same sheet). */
+  const renderPicker = () => {
+    const list = h('div', { class: 'pick-list' });
+    const fill = () => {
+      const rs: PickerResult[] = opts.search
+        ? opts.search(query)
+        : opts.exercises.filter((n) => n.toLowerCase().includes(query.toLowerCase())).map((n) => ({ name: n, detail: '', source: 'plan' }));
+      let lastSource = '';
+      mount(list,
+        rs.map((r) => {
+          const heading = r.source !== lastSource
+            ? h('div', { class: 'field-label pick-head' }, r.source === 'plan' ? 'In your plans' : r.source === 'yours' ? 'Logged before' : 'Library')
+            : null;
+          lastSource = r.source;
+          return [heading, h('button', { class: 'pick-row', type: 'button', onclick: () => choose(r.name) },
+            h('span', null, r.name), h('span', { class: 'muted small' }, r.detail))];
+        }),
+        query.trim() && !rs.some((r) => r.name.toLowerCase() === query.trim().toLowerCase())
+          ? h('button', { class: 'pick-row pick-new', type: 'button', onclick: () => choose(tidyName(query)) }, `+ Add “${tidyName(query)}” as a new exercise`)
+          : null,
+        !rs.length && !query.trim() ? h('div', { class: 'muted small' }, 'Type a name, muscle or machine.') : null,
+      );
+    };
+    const input = h('input', {
+      class: 'text', type: 'search', placeholder: 'Search: name, muscle or machine', value: query, enterkeyhint: 'search',
+      oninput: (e: Event) => {
+        query = (e.target as HTMLInputElement).value;
+        fill();
+      },
+    });
+    fill();
+    mount(
+      sheet,
+      h('div', { class: 'sheet-backdrop', onclick: () => { picking = false; render(); } }),
+      h('div', { class: 'sheet-panel picker', role: 'dialog', 'aria-label': 'Choose exercise' },
+        h('div', { class: 'pick-top' }, input,
+          h('button', { class: 'btn small', type: 'button', onclick: () => { picking = false; query = ''; render(); } }, 'Cancel')),
+        list),
+    );
+    input.focus();
+  };
+
   const render = () => {
-    const exerciseOptions = [...new Set([...(v.exercise ? [v.exercise] : []), ...opts.exercises])];
+    if (picking) return renderPicker();
     const canSave = !!v.exercise && v.reps !== null && v.reps > 0 && (v.bodyweight || v.weightLb !== null);
 
     const stepper = (
@@ -96,20 +171,16 @@ export function openEditSheet(opts: SheetOptions): void {
           'div',
           { class: `field ${highlight.has('exercise') ? 'doubt' : ''}` },
           h('div', { class: 'field-label' }, 'Exercise'),
-          h(
-            'select',
-            {
-              class: 'big-select',
-              onchange: (e: Event) => {
-                v.exercise = (e.target as HTMLSelectElement).value || null;
-                v.unit = v.exercise && opts.isTimed?.(v.exercise) ? 'seconds' : undefined;
-                highlight.delete('exercise');
-                render();
-              },
-            },
-            v.exercise ? null : h('option', { value: '', selected: true }, 'Choose…'),
-            exerciseOptions.map((name) => h('option', { value: name, selected: name === v.exercise }, name)),
-          ),
+          // Tap to search for any exercise (or add a new one).
+          h('button', { class: 'big-select pick-open', type: 'button', onclick: () => { picking = true; render(); } },
+            h('span', null, v.exercise ?? 'Choose…'), h('span', { class: 'muted' }, '›')),
+          // Only shown when this replaces a planned exercise.
+          v.exercise && opts.plannedFor && v.exercise.toLowerCase() !== opts.plannedFor.toLowerCase()
+            ? h('button', {
+                class: `toggle swap-toggle ${v.swappedFor ? 'on' : ''}`, type: 'button',
+                onclick: () => { v.swappedFor = v.swappedFor ? undefined : opts.plannedFor; render(); },
+              }, v.swappedFor ? `⇄ Alternative for ${opts.plannedFor} today` : `Alternative for ${opts.plannedFor}?`)
+            : null,
         ),
 
         stepper(v.bodyweight ? 'Added weight' : 'Weight', 'weightLb', [5, 2.5], 'lb'),

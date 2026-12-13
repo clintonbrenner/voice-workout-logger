@@ -81,16 +81,20 @@ describe('CSV export', () => {
     expect(csv.startsWith('﻿')).toBe(true);
   });
   it('has the agreed columns', () => {
-    expect(lines[0]).toBe('date,workout,exercise,set_number,weight_lb,reps,seconds,e1rm_lb,bodyweight,notes,raw_transcript');
+    expect(lines[0]).toBe('date,workout,exercise,set_number,weight_lb,reps,seconds,e1rm_lb,bodyweight,notes,raw_transcript,swapped_for');
   });
   it('one row per set with per-exercise set numbers', () => {
     expect(lines).toHaveLength(7);
-    expect(lines[1]).toBe('2026-11-17,Arms,EZ-Bar Preacher Curl,1,60,10,,80,no,,');
-    expect(lines[3]).toBe('2026-11-17,Arms,Rope Triceps Pushdown,1,50,12,,70,no,,');
-    expect(lines[4]).toBe('2026-11-24,Arms,EZ-Bar Preacher Curl,1,65,10,,86.7,no,,preacher 65 for 10');
+    expect(lines[1]).toBe('2026-11-17,Arms,EZ-Bar Preacher Curl,1,60,10,,80,no,,,');
+    expect(lines[3]).toBe('2026-11-17,Arms,Rope Triceps Pushdown,1,50,12,,70,no,,,');
+    expect(lines[4]).toBe('2026-11-24,Arms,EZ-Bar Preacher Curl,1,65,10,,86.7,no,,preacher 65 for 10,');
   });
   it('quotes commas and quotes safely', () => {
-    expect(lines[5]).toBe('2026-11-24,Arms,EZ-Bar Preacher Curl,2,65,8,,82.3,no,"grip slipped, ""ugh""",');
+    expect(lines[5]).toBe('2026-11-24,Arms,EZ-Bar Preacher Curl,2,65,8,,82.3,no,"grip slipped, ""ugh""",,');
+  });
+  it('alternatives show what they replaced', () => {
+    const csv = toCsv([set('s1', '2026-11-17', 'Bench Dips', 0, 10, { bodyweight: true, swappedFor: 'Rope Triceps Pushdown' })], sessions);
+    expect(csv).toContain('Bench Dips,1,0,10,,,yes,,,Rope Triceps Pushdown');
   });
   it('bodyweight sets: weight 0, no e1RM', () => {
     const bw = toCsv([set('s1', '2026-11-17', 'Pull-Up', 0, 10, { bodyweight: true })], sessions);

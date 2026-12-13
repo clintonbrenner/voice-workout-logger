@@ -8,6 +8,7 @@ import { h, mount, $ } from './dom';
 import { openEditSheet } from './editSheet';
 import { haptic, isStandalone, keepScreenAwake, warmUpMic } from '../device';
 import { restSecondsFor, startRest } from '../restTimer';
+import { searchExercises } from '../library';
 import { formatSet, formatTarget, type LoggedSet } from '../models';
 import * as store from '../store';
 import { state } from '../store';
@@ -120,8 +121,34 @@ function exerciseCard(name: string, target: string, targetSets: number, restMin?
           ),
         )
       : null,
+    // Alternatives done in place of this exercise today (don't count toward its sets).
+    swapGroups(name).map(([alt, sets]) =>
+      h('div', { class: 'ex-swap' },
+        h('div', { class: 'ex-swap-name' }, '⇄ Alternative: ', h('b', null, alt)),
+        h('div', { class: 'chips' }, sets.map((s, i) =>
+          h('button', { class: 'chip', type: 'button', onclick: (e: Event) => { e.stopPropagation(); editSet(s); } },
+            h('b', null, `${i + 1}`), ` ${formatSet(s)}`))))),
     last.length ? h('div', { class: 'ex-last' }, `Last time: ${last.map(formatSet).join(', ')}`) : null,
   );
+}
+
+/** Today's alternatives for a planned exercise, grouped by the exercise actually done. */
+function swapGroups(planned: string): [string, LoggedSet[]][] {
+  const groups = new Map<string, LoggedSet[]>();
+  for (const s of store.swapsFor(planned)) groups.set(s.exercise, [...(groups.get(s.exercise) ?? []), s]);
+  return [...groups.entries()];
+}
+
+/** Exercise search for the edit screen: today's plan, your other plans, exercises you've logged, then the library. */
+function searchFn(query: string) {
+  const today = store.menuExercises().filter((e) => e.sets > 0).map((e) => e.name);
+  const otherPlans = state.workouts.flatMap((w) => w.exercises.map((e) => e.name));
+  return searchExercises(query, [...new Set([...today, ...otherPlans])], store.loggedExerciseNames());
+}
+
+/** Is this exercise in today's plan? */
+function isPlanned(name: string | null | undefined): boolean {
+  return !!name && store.menuExercises().some((e) => e.sets > 0 && e.name === name);
 }
 
 async function startWorkout(): Promise<void> {
@@ -170,10 +197,12 @@ function manualAdd(exercise: string): void {
     },
     exercises: exerciseChoices(),
     isTimed: store.isTimed,
+    search: searchFn,
+    plannedFor: isPlanned(exercise) ? exercise : undefined,
     saveLabel: 'Add set',
     onSave: async (v) => {
       await store.addSet(v);
-      restAfter(v.exercise);
+      restAfter(v.swappedFor ?? v.exercise);
       showToast('Set added');
     },
   });
@@ -183,9 +212,11 @@ function manualAdd(exercise: string): void {
 export function editSet(s: LoggedSet): void {
   openEditSheet({
     title: 'Edit set',
-    values: { exercise: s.exercise, weightLb: s.weightLb, reps: s.reps, unit: s.unit, bodyweight: s.bodyweight, notes: s.notes },
+    values: { exercise: s.exercise, weightLb: s.weightLb, reps: s.reps, unit: s.unit, swappedFor: s.swappedFor, bodyweight: s.bodyweight, notes: s.notes },
     exercises: exerciseChoices(),
     isTimed: store.isTimed,
+    search: searchFn,
+    plannedFor: s.swappedFor ?? (isPlanned(s.exercise) ? s.exercise : undefined),
     onSave: (v) => void store.updateSet(s, v),
     onDelete: async () => {
       const removed = await store.removeSet(s.id, s);
@@ -219,10 +250,11 @@ export async function acceptPending(withRest = true): Promise<boolean> {
     weightLb: p.weightLb,
     reps: p.reps!,
     unit: p.unit,
+    swappedFor: p.swappedFor,
     bodyweight: p.bodyweight,
     transcript: p.transcript,
   });
-  if (withRest) restAfter(set.exercise);
+  if (withRest) restAfter(set.swappedFor ?? set.exercise);
   showToast(`Logged ${set.exercise}: ${formatSet(set)}`, () => void store.removeSet(set.id));
   return true;
 }
@@ -238,15 +270,18 @@ function editPending(): void {
   const p = state.pending!;
   openEditSheet({
     title: 'Fix this set',
-    values: { exercise: p.exercise, weightLb: p.weightLb, reps: p.reps, unit: p.unit, bodyweight: p.bodyweight, notes: '' },
+    values: { exercise: p.exercise, weightLb: p.weightLb, reps: p.reps, unit: p.unit, swappedFor: p.swappedFor, bodyweight: p.bodyweight, notes: '' },
     exercises: exerciseChoices(),
     isTimed: store.isTimed,
+    search: searchFn,
+    // The planned exercise you were on: picking a different one offers to log it as its alternative.
+    plannedFor: p.swappedFor ?? (isPlanned(p.exercise) ? p.exercise! : isPlanned(state.activeExercise) ? state.activeExercise! : undefined),
     highlight: p.uncertain,
     saveLabel: 'Log set',
     onSave: async (v) => {
       state.pending = null;
       const set = await store.addSet({ ...v, transcript: p.transcript });
-      restAfter(set.exercise);
+      restAfter(set.swappedFor ?? set.exercise);
       showToast(`Logged ${set.exercise}: ${formatSet(set)}`, () => void store.removeSet(set.id));
     },
   });
@@ -283,6 +318,7 @@ export function renderConfirm(): void {
       'div',
       { class: 'confirm-body', onclick: editPending },
       h('div', { class: `confirm-ex ${doubt('exercise')}` }, p.exercise ?? 'Which exercise?'),
+      p.swappedFor ? h('div', { class: 'confirm-transcript' }, `⇄ alternative for ${p.swappedFor}`) : null,
       h(
         'div',
         { class: 'confirm-set' },

@@ -9,7 +9,7 @@ import { groupSession, round1 } from './stats';
 // CSV
 // ---------------------------------------------------------------------------
 export const CSV_COLUMNS = [
-  'date', 'workout', 'exercise', 'set_number', 'weight_lb', 'reps', 'seconds', 'e1rm_lb', 'bodyweight', 'notes', 'raw_transcript',
+  'date', 'workout', 'exercise', 'set_number', 'weight_lb', 'reps', 'seconds', 'e1rm_lb', 'bodyweight', 'notes', 'raw_transcript', 'swapped_for',
 ] as const;
 
 /** Quotes a value only when needed (commas, quotes, line breaks). */
@@ -34,7 +34,7 @@ export function toCsv(sets: LoggedSet[], sessions: Session[]): string {
     const timed = s.unit === 'seconds';
     // Timed sets (holds) go in the seconds column and have no estimated 1-rep max.
     const est = !timed && s.weightLb !== null && s.weightLb > 0 ? round1(e1rm(s.weightLb, s.reps)) : '';
-    return [s.date, sessionName.get(s.sessionId) ?? '', s.exercise, n, weight, timed ? '' : s.reps, timed ? s.reps : '', est, s.bodyweight ? 'yes' : 'no', s.notes, s.transcript]
+    return [s.date, sessionName.get(s.sessionId) ?? '', s.exercise, n, weight, timed ? '' : s.reps, timed ? s.reps : '', est, s.bodyweight ? 'yes' : 'no', s.notes, s.transcript, s.swappedFor ?? '']
       .map(cell)
       .join(',');
   });
