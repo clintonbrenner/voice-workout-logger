@@ -92,10 +92,11 @@ export function openEditSheet(opts: SheetOptions): void {
           return [heading, h('button', { class: 'pick-row', type: 'button', onclick: () => choose(r.name) },
             h('span', null, r.name), h('span', { class: 'muted small' }, r.detail))];
         }),
+        !rs.length && !query.trim() ? h('div', { class: 'muted small pick-empty' }, 'Type a name, muscle or machine.') : null,
+        !rs.length && query.trim() ? h('div', { class: 'muted pick-empty' }, 'No results found') : null,
         query.trim() && !rs.some((r) => r.name.toLowerCase() === query.trim().toLowerCase())
           ? h('button', { class: 'pick-row pick-new', type: 'button', onclick: () => choose(tidyName(query)) }, `+ Add “${tidyName(query)}” as a new exercise`)
           : null,
-        !rs.length && !query.trim() ? h('div', { class: 'muted small' }, 'Type a name, muscle or machine.') : null,
       );
     };
     const input = h('input', {
